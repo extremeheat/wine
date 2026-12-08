@@ -46,7 +46,6 @@ jobs:
           mv wine-12.0-rc1 relocated/
           cd relocated
           ./wine-12.0-rc1/run-wine --version | grep -F 'wine-12.0-rc1'
-          WINEPREFIX="$RUNNER_TEMP/test-prefix" ./wine-12.0-rc1/run-wine 'C:\windows\syswow64\cmd.exe' /c 'echo wow64-ok' | grep -F wow64-ok
           tar -czf "$GITHUB_WORKSPACE/wine-12.0-rc1-macos-x86_64.tar.gz" wine-12.0-rc1
       - uses: actions/upload-artifact@v4
         with:
@@ -54,3 +53,15 @@ jobs:
           path: wine-12.0-rc1-macos-x86_64.tar.gz
           compression-level: 0
           if-no-files-found: error
+
+      - name: Run a 32-bit Windows executable
+        timeout-minutes: 12
+        env:
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+          WINEPREFIX: ${{ runner.temp }}/test-prefix
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("wow64-ok"); return 0; }' > check.c
+          i686-w64-mingw32-clang check.c -o check.exe
+          file check.exe
+          relocated/wine-12.0-rc1/run-wine "$PWD/check.exe" | grep -F wow64-ok
