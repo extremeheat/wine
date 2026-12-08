@@ -1,0 +1,56 @@
+name: Build Wine for macOS
+on:
+  push:
+    branches: [macos-12.0-rc1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          brew install bison freetype pkgconf
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o llvm.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-macos-universal.tar.xz
+          echo 'cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa  llvm.tar.xz' | shasum -a 256 -c
+          mkdir llvm
+          tar -xf llvm.tar.xz -C llvm --strip-components=1
+          echo "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+      - name: Build 32-bit and 64-bit Windows support
+        run: |
+          mkdir build
+          cd build
+          ../configure --prefix="$RUNNER_TEMP/wine-12.0-rc1" --enable-archs=i386,x86_64 --disable-tests --without-x --with-freetype --with-mingw="$RUNNER_TEMP/llvm/bin/clang"
+          make -j"$(sysctl -n hw.logicalcpu)"
+          make install
+      - name: Include relocatable runtime libraries
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 3 -o runtime.tar.xz https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.23/wine-devel-11.23-macos-x64.tar.xz
+          echo '65b8b5c9a3efce2c9048e3f1210d2e16800266fd641b4ed608a74332fad23a40  runtime.tar.xz' | shasum -a 256 -c
+          tar -xf runtime.tar.xz
+          cp -a "Wine Devel.app/Contents/Resources/wine/lib/"*.dylib wine-12.0-rc1/lib/
+          cat >wine-12.0-rc1/run-wine <<'LAUNCH'
+          #!/bin/sh
+          root=$(cd "$(dirname "$0")" && pwd)
+          export DYLD_LIBRARY_PATH="$root/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+          exec "$root/bin/wine" "$@"
+          LAUNCH
+          chmod +x wine-12.0-rc1/run-wine
+          mkdir relocated
+          mv wine-12.0-rc1 relocated/
+          cd relocated
+          ./wine-12.0-rc1/run-wine --version | grep -F 'wine-12.0-rc1'
+          WINEPREFIX="$RUNNER_TEMP/test-prefix" ./wine-12.0-rc1/run-wine 'C:\windows\syswow64\cmd.exe' /c 'echo wow64-ok' | grep -F wow64-ok
+          tar -czf "$GITHUB_WORKSPACE/wine-12.0-rc1-macos-x86_64.tar.gz" wine-12.0-rc1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wine-12.0-rc1-macos-x86_64
+          path: wine-12.0-rc1-macos-x86_64.tar.gz
+          compression-level: 0
+          if-no-files-found: error
